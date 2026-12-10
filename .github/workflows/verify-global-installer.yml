@@ -1,0 +1,36 @@
+name: Verify MiraCore Global Windows installer
+on:
+  push:
+    branches: [verify/global-desktop-110]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - name: Install MSI and verify the Global sign-in page in WebView2
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 48637793135 --repo VVG1407/MiraCore-Desktop --dir artifacts
+          $msi = (Get-ChildItem artifacts -Recurse -Filter *.msi).FullName
+          if ((Get-FileHash $msi).Hash -ne '15407c6d717a9c698be7e532aca4701309585c8182c4b99bfe8df16c46ba510d') { throw 'Unexpected installer' }
+          $process = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /norestart" -PassThru -Wait
+          if ($process.ExitCode -notin 0,3010) { throw "Installation failed: $($process.ExitCode)" }
+          $roots = @("$env:ProgramFiles\MiraCore","${env:ProgramFiles(x86)}\MiraCore","$env:LOCALAPPDATA\MiraCore")
+          $exe = Get-ChildItem $roots -Recurse -Filter *.exe -ErrorAction SilentlyContinue | Where-Object Name -NotMatch 'uninstall' | Select-Object -First 1
+          if (!$exe) { throw 'MiraCore executable missing after installation' }
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
+          Start-Process $exe.FullName
+          for ($i=0; $i -lt 60; $i++) {
+            Start-Sleep 2
+            try { $tabs = Invoke-RestMethod http://127.0.0.1:9222/json/list -TimeoutSec 2 } catch { continue }
+            if ($tabs | Where-Object { $_.type -eq 'page' -and $_.url -eq 'https://global.mira-app.ru/ru/login' -and $_.title -match 'MiraCore|МИРА' }) {
+              Write-Output 'Installed MSI, started app, verified loaded Global login URL and document title.'
+              exit 0
+            }
+          }
+          throw 'Global login document was not confirmed in WebView2'
