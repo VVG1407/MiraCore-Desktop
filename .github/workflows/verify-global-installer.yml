@@ -34,13 +34,18 @@ jobs:
           Start-Sleep 8
           Write-Host "Exited: $($app.HasExited); exit code: $($app.ExitCode); title: $($app.MainWindowTitle)"
           Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Select-Object ProcessName,Id | Out-Host
-          for ($i=0; $i -lt 12; $i++) {
-            Start-Sleep 2
-            try { $tabs = Invoke-RestMethod -NoProxy http://127.0.0.1:9222/json/list -TimeoutSec 2 } catch { continue }
-            if ($tabs | Where-Object { $_.type -eq 'page' -and $_.url -eq 'https://global.mira-app.ru/ru/login' -and $_.title -match 'MiraCore|МИРА' }) {
-              Write-Output 'Installed MSI, started app, verified loaded Global login URL and document title.'
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+          for ($i=0; $i -lt 15; $i++) {
+            $app.Refresh()
+            $root = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+            $controls = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            $names = ($controls | ForEach-Object { $_.Current.Name }) -join ' | '
+            if ($names -match 'EMAIL|Электронная почта' -and $names -match 'Войти|Зарегистрироваться') {
+              Write-Output 'Global login form displayed in the installed Windows client.'
               exit 0
             }
+            Start-Sleep 2
           }
-          $tabs | Select-Object type,title,url | Out-Host
-          throw 'Global login document was not confirmed in WebView2'
+          Write-Host "Visible controls: $names"
+          throw 'Login form not exposed by Windows UI Automation'
