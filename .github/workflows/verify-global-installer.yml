@@ -24,13 +24,23 @@ jobs:
           $exe = Get-ChildItem $roots -Recurse -Filter *.exe -ErrorAction SilentlyContinue | Where-Object Name -NotMatch 'uninstall' | Select-Object -First 1
           if (!$exe) { throw 'MiraCore executable missing after installation' }
           $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
-          Start-Process $exe.FullName
-          for ($i=0; $i -lt 60; $i++) {
+          Write-Host "Testing $($exe.FullName)"
+          $runtime = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application" -Filter msedgewebview2.exe -Recurse -ErrorAction SilentlyContinue
+          if (!$runtime) {
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile "$env:TEMP/webview-runtime.exe"
+            Start-Process "$env:TEMP/webview-runtime.exe" -ArgumentList '/silent /install' -Wait
+          }
+          $app = Start-Process $exe.FullName -PassThru
+          Start-Sleep 8
+          Write-Host "Exited: $($app.HasExited); exit code: $($app.ExitCode); title: $($app.MainWindowTitle)"
+          Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Select-Object ProcessName,Id | Out-Host
+          for ($i=0; $i -lt 12; $i++) {
             Start-Sleep 2
-            try { $tabs = Invoke-RestMethod http://127.0.0.1:9222/json/list -TimeoutSec 2 } catch { continue }
+            try { $tabs = Invoke-RestMethod -NoProxy http://127.0.0.1:9222/json/list -TimeoutSec 2 } catch { continue }
             if ($tabs | Where-Object { $_.type -eq 'page' -and $_.url -eq 'https://global.mira-app.ru/ru/login' -and $_.title -match 'MiraCore|МИРА' }) {
               Write-Output 'Installed MSI, started app, verified loaded Global login URL and document title.'
               exit 0
             }
           }
+          $tabs | Select-Object type,title,url | Out-Host
           throw 'Global login document was not confirmed in WebView2'
